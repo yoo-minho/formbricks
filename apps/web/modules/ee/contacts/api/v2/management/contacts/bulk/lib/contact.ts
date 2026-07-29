@@ -88,6 +88,25 @@ const buildAttributeValuesByKey = (contacts: TContactBulkUploadContact[]): Map<s
 };
 
 /**
+ * Indexes existing attribute keys by `key` for O(1) lookups.
+ *
+ * A bulk request carries up to 10,000 contacts, so scanning the existing-key array once per
+ * contact attribute turns into `contacts × attributes × keys` work. First entry wins, matching
+ * the `.find()` this replaces.
+ */
+const indexAttributeKeysByKey = <T extends { key: string }>(existingAttributeKeys: T[]): Map<string, T> => {
+  const byKey = new Map<string, T>();
+
+  for (const attributeKey of existingAttributeKeys) {
+    if (!byKey.has(attributeKey.key)) {
+      byKey.set(attributeKey.key, attributeKey);
+    }
+  }
+
+  return byKey;
+};
+
+/**
  * Determines data types for attribute keys based on existing keys and detected types
  */
 const determineAttributeTypes = (
@@ -95,9 +114,10 @@ const determineAttributeTypes = (
   existingAttributeKeys: { key: string; dataType: TContactAttributeDataType }[]
 ): Map<string, TContactAttributeDataType> => {
   const attributeTypeMap = new Map<string, TContactAttributeDataType>();
+  const existingKeyByKey = indexAttributeKeysByKey(existingAttributeKeys);
 
   for (const [key, values] of attributeValuesByKey) {
-    const existingKey = existingAttributeKeys.find((ak) => ak.key === key);
+    const existingKey = existingKeyByKey.get(key);
 
     if (existingKey) {
       attributeTypeMap.set(key, existingKey.dataType);
@@ -293,11 +313,12 @@ const collectAttributeKeyChanges = (
 } => {
   const missingKeysMap = new Map<string, { key: string; name: string }>();
   const attributeKeyNameUpdates = new Map<string, { key: string; name: string }>();
+  const existingKeyByKey = indexAttributeKeysByKey(existingAttributeKeys);
 
   for (const contact of filteredContacts) {
     for (const attr of contact.attributes) {
       if (attributeKeyMap[attr.attributeKey.key]) {
-        const existingKey = existingAttributeKeys.find((ak) => ak.key === attr.attributeKey.key);
+        const existingKey = existingKeyByKey.get(attr.attributeKey.key);
         if (existingKey && existingKey.name !== attr.attributeKey.name) {
           attributeKeyNameUpdates.set(attr.attributeKey.key, attr.attributeKey);
         }
@@ -320,6 +341,7 @@ const buildKeysToUpsert = (
   existingAttributeKeys: { key: string; dataType: TContactAttributeDataType }[]
 ): Map<string, { key: string; name: string; dataType: TContactAttributeDataType }> => {
   const keysToUpsert = new Map<string, { key: string; name: string; dataType: TContactAttributeDataType }>();
+  const existingKeyByKey = indexAttributeKeysByKey(existingAttributeKeys);
 
   for (const [key, value] of missingKeysMap) {
     const dataType = attributeTypeMap.get(key) ?? "string";
@@ -327,7 +349,7 @@ const buildKeysToUpsert = (
   }
 
   for (const [key, value] of attributeKeyNameUpdates) {
-    const existingKey = existingAttributeKeys.find((ak) => ak.key === key);
+    const existingKey = existingKeyByKey.get(key);
     const dataType = existingKey?.dataType ?? "string";
     keysToUpsert.set(key, { key: value.key, name: value.name, dataType });
   }
